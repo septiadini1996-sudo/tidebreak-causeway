@@ -1,5 +1,11 @@
 # TIDEBREAK
 
+[![make.fun · best-racing-game-20261202-2000](https://make.fun/badge/best-racing-game-20261202-2000.svg)](https://make.fun/bounty/best-racing-game-20261202-2000?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
+[![rank](https://make.fun/badge/best-racing-game-20261202-2000/septiadini1996-sudo/tidebreak-causeway/rank.svg)](https://make.fun/bounty/best-racing-game-20261202-2000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
+[![reward](https://make.fun/badge/best-racing-game-20261202-2000/septiadini1996-sudo/tidebreak-causeway/reward.svg)](https://make.fun/bounty/best-racing-game-20261202-2000?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
+
+An entry to the [make.fun Best Racing Game bounty](https://make.fun/bounty/best-racing-game-20261202-2000).
+
 **OUTRUN THE RISING SEA**
 
 A causeway racer for the make.fun Best Racing Game bounty. The sea is coming in, the gate is closing, and the only way home is flat out along a drowning road. Brake early to bank heat — then burn that heat to storm past the field before the tide takes the track.
