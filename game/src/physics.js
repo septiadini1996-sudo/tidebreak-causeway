@@ -8,6 +8,11 @@ import { SEG_LEN, STEP, LAPS, FIELD } from './config.js';
 import { CARS, DRIVERS, BARONS } from './cars.js';
 import { BARON_RACES } from './tracks.js';
 
+function hash01(n) {
+  const s = Math.sin(n * 127.1) * 43758.5453;
+  return s - Math.floor(s);
+}
+
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function next() {
@@ -102,6 +107,7 @@ export function createRace(track, seed = 7, options = {}) {
     lastPos: FIELD, cornerId: -1, cornerClean: true, inFlood: false,
     brakeHeld: false, brakeCounted: false,
     spray: 0, shake: 0, offroad: false,
+    marks: [], puffs: [], puffAcc: 0, playerYaw: 0,
     standings: options.standings ?? DRIVERS.map((d) => ({ name: d.name, points: 0 })),
     results: null, finished: false,
   };
@@ -187,6 +193,8 @@ export function stepRace(race, input) {
   if (input.throttle) player.speed += 250 * dt * (1 - player.speed / (maxSpeed * 1.25));
   if (input.brake) {
     player.speed -= 300 * dt;
+    // Hard braking at speed lays two black lines on the road.
+    if (wasSpeed > maxSpeed * 0.45) addMarks(race, player);
     // Banking heat: braking at speed fills the bank.
     if (wasSpeed > maxSpeed * 0.45) {
       const gain = 60 * dt * (wasSpeed / maxSpeed);
@@ -209,6 +217,21 @@ export function stepRace(race, input) {
       showMessage(race, `BRAKED SMART +${Math.max(8, Math.round(race.stats.heatBanked))} HEAT`, 1.1);
     }
     race.brakeForCorner = false;
+  }
+  // Drifting: steer hard at speed on a bending road and the rear steps
+  // out — the car yaws, smokes, lays curved black lines, and turns
+  // tighter for it, at a small cost in speed. On the road, in the lane.
+  const curveHere = seg.curve;
+  const speedFrac = player.speed / toUnits(player.def.topKmh);
+  const driftTarget = Math.abs(curveHere) >= 2
+    ? input.steer * Math.min(1, speedFrac * 1.4) * Math.sign(curveHere || input.steer)
+    : input.steer * Math.min(0.4, speedFrac * 0.5);
+  race.playerYaw += (driftTarget - race.playerYaw) * Math.min(1, dt * 7);
+  race.drifting = Math.abs(race.playerYaw) > 0.45 && player.speed > toUnits(85);
+  if (race.drifting) {
+    addMarks(race, player);
+    player.speed -= player.speed * 0.10 * dt;
+    if (hash01(race.time * 91.7) < 0.9) spawnPuff(race, player, true);
   }
   // Burning heat to pass.
   race.burning = !!input.burn && race.heat > 1;
@@ -238,7 +261,7 @@ export function stepRace(race, input) {
   // stronger with a higher low-speed floor, the corner's push on the
   // player matches what the rivals feel (0.2, not 0.3), and the paved
   // apron counts as road before the sand takes the speed.
-  const steerAuthority = (0.9 + 0.6 * grip) * (player.speed / toUnits(120));
+  const steerAuthority = (0.9 + 0.6 * grip) * (player.speed / toUnits(120)) * (race.drifting ? 1.3 : 1);
   player.x += input.steer * dt * 3.4 * Math.min(1.4, steerAuthority + 0.55);
   player.x -= seg.curve * (player.speed / maxSpeed) * dt * 0.2 * (2 - grip);
   race.offroad = Math.abs(player.x) > 1.12;
@@ -285,7 +308,13 @@ export function stepRace(race, input) {
     const gap = (player.z + (player.lap - 1) * road.totalLength) - (r.z + (r.lap - 1) * road.totalLength);
     if (gap > 2600) target *= 1.03;
     if (gap < -2600) target *= 0.97;
+    const prevSpeed = r.speed;
     r.speed += Math.sign(target - r.speed) * Math.min(Math.abs(target - r.speed), 120 * dt);
+    if ((prevSpeed - r.speed) / dt > 90 && r.speed > toUnits(70)) addMarks(race, r);
+    const rCurve = rseg.curve;
+    const rYawTarget = Math.abs(rCurve) >= 3 ? Math.sign(rCurve) * Math.min(0.85, Math.abs(rCurve) / 6) * Math.min(1, r.speed / toUnits(120)) : 0;
+    r.yaw = (r.yaw ?? 0) + (rYawTarget - (r.yaw ?? 0)) * Math.min(1, dt * 5);
+    if (Math.abs(r.yaw) > 0.5 && r.speed > toUnits(85)) addMarks(race, r);
     r.x += Math.sin(race.time * 0.7 + r.z * 0.001) * dt * 0.12 - rseg.curve * dt * 0.2;
     r.x = Math.max(-0.85, Math.min(0.85, r.x));
     advance(race, r, dt);
@@ -301,7 +330,41 @@ export function stepRace(race, input) {
   race.nearest = nearestRival(race, order);
   if (race.shake > 0) race.shake -= dt * 1.4;
   if (race.spray > 0) race.spray -= dt * 0.8;
+  // Exhaust smoke: fast cars trail puffs; a burning player trails more,
+  // tinged orange. Puffs live in world space and drift with the wind.
+  race.puffAcc += dt;
+  while (race.puffAcc > 0.05) {
+    race.puffAcc -= 0.05;
+    spawnPuff(race, player, true);
+    let n = 0;
+    for (const r of race.racers) {
+      if (r.isPlayer || n >= 3) continue;
+      const ahead = ((r.z - player.z) % race.road.totalLength + race.road.totalLength) % race.road.totalLength;
+      if (ahead > 0 && ahead < 1200) { spawnPuff(race, r, false); n += 1; }
+    }
+  }
+  for (const p of race.puffs) { p.age += dt; p.x += 0.12 * dt; }
+  race.puffs = race.puffs.filter((p) => p.age < p.life);
+  if (race.puffs.length > 110) race.puffs.splice(0, race.puffs.length - 110);
   if (player.finished && !race.results) finishRace(race);
+}
+
+/** Two black lines under a braking car's wheels, kept on the road. */
+function addMarks(race, r) {
+  const seg = Math.floor(r.z / SEG_LEN) % race.road.segments.length;
+  race.marks.push({ seg, x: r.x - 0.16 }, { seg, x: r.x + 0.16 });
+  if (race.marks.length > 3000) race.marks.splice(0, race.marks.length - 3000);
+}
+
+function spawnPuff(race, r, hero) {
+  const fast = r.speed > toUnits(r.def.topKmh) * 0.55;
+  if (!fast && !(hero && race.burning)) return;
+  race.puffs.push({
+    z: r.z - 30,
+    x: r.x + (hash01(race.time * 13.7 + race.puffs.length * 3.1) - 0.5) * 0.12,
+    age: 0, life: 0.9, hero, burn: hero && race.burning,
+    seed: race.puffs.length * 7 + Math.floor(race.time * 10),
+  });
 }
 
 function computeFieldGap(race, order) {
