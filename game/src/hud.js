@@ -62,28 +62,142 @@ function drawMinimap(ctx, race) {
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
   const w = 120;
-  const h = 110;
-  const ox = 34;
-  const oy = 66;
+  const h = 104;
+  const ox = 36;
+  const oy = 68;
   const sc = Math.min(w / (maxX - minX), h / (maxY - minY));
-  ctx.strokeStyle = 'rgba(246,239,221,0.9)';
-  ctx.lineWidth = 5;
+  const px = (p) => ox + (p.x - minX) * sc;
+  const py = (p) => oy + (p.y - minY) * sc;
+  // The navy panel the map lives in (v3).
+  ctx.fillStyle = 'rgba(6,37,78,0.88)';
   ctx.beginPath();
-  pts.forEach((p, i) => {
-    const sx = ox + (p.x - minX) * sc;
-    const sy = oy + (p.y - minY) * sc;
-    if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
-  });
+  ctx.roundRect(20, 60, 152, 140, 10);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(245,198,29,0.55)';
+  ctx.lineWidth = 2;
   ctx.stroke();
+  // The loop (v10, circuit pass): the outline is unmistakably a
+  // CLOSED CIRCUIT — a ribbon with a dark casing under a slate
+  // centre line, cyan where the player has already run, a
+  // checkered start/finish marker on the line itself, and a
+  // direction chevron a quarter of the way round, so the lap's
+  // circulation reads at a glance.
   const total = race.road.segments.length;
-  const at = pts[Math.min(pts.length - 1, Math.floor((race.player.z / race.road.totalLength) * total))];
+  const pIdx = Math.min(pts.length - 1, Math.floor((race.player.z / race.road.totalLength) * total));
+  ctx.lineJoin = 'round';
+  const traceLoop = (from, to) => {
+    ctx.beginPath();
+    for (let i = from; i <= to; i += 1) {
+      if (i === from) ctx.moveTo(px(pts[i]), py(pts[i])); else ctx.lineTo(px(pts[i]), py(pts[i]));
+    }
+    if (from === 0 && to === pts.length - 1) ctx.closePath();
+    ctx.stroke();
+  };
+  ctx.strokeStyle = 'rgba(4,20,44,0.65)';
+  ctx.lineWidth = 9;
+  traceLoop(0, pts.length - 1);
+  ctx.strokeStyle = 'rgba(226,236,240,0.4)';
+  ctx.lineWidth = 6;
+  traceLoop(0, pts.length - 1);
+  if (pIdx > 0) {
+    ctx.strokeStyle = PALETTE.teal;
+    traceLoop(0, pIdx);
+  }
+  // Direction chevron at the quarter point, aligned to the loop's
+  // own heading there.
+  {
+    const k = Math.floor(pts.length * 0.25);
+    const a = pts[Math.max(0, k - 1)];
+    const b = pts[Math.min(pts.length - 1, k + 1)];
+    const ang = Math.atan2(py(b) - py(a), px(b) - px(a));
+    const cxm = px(pts[k]);
+    const cym = py(pts[k]);
+    ctx.save();
+    ctx.translate(cxm, cym);
+    ctx.rotate(ang);
+    ctx.fillStyle = PALETTE.cream;
+    ctx.beginPath();
+    ctx.moveTo(5, 0);
+    ctx.lineTo(-3.5, -4);
+    ctx.lineTo(-1, 0);
+    ctx.lineTo(-3.5, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  // The start/finish marker: a tiny 2×2 chequer on the line,
+  // ringed in gold — the same line the road paints at segment 0.
+  {
+    const sx = px(pts[0]);
+    const sy = py(pts[0]);
+    const q = 3;
+    ctx.fillStyle = '#101318';
+    ctx.fillRect(sx - q, sy - q, q, q);
+    ctx.fillRect(sx, sy, q, q);
+    ctx.fillStyle = '#F3EFE2';
+    ctx.fillRect(sx, sy - q, q, q);
+    ctx.fillRect(sx - q, sy, q, q);
+    ctx.strokeStyle = PALETTE.gold;
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(sx - q - 1, sy - q - 1, q * 2 + 2, q * 2 + 2);
+  }
+  // The nearest rival's dot, in her colours with a cream ring.
+  const nr = race.nearest?.racer;
+  if (nr) {
+    const L = race.road.totalLength;
+    const rFrac = (((nr.z % L) + L) % L) / L;
+    const rIdx = Math.min(pts.length - 1, Math.floor(rFrac * total));
+    ctx.fillStyle = nr.def.color;
+    ctx.beginPath();
+    ctx.arc(px(pts[rIdx]), py(pts[rIdx]), 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = PALETTE.cream;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  // The hero's gold dot.
   ctx.fillStyle = PALETTE.gold;
   ctx.beginPath();
-  ctx.arc(ox + (at.x - minX) * sc, oy + (at.y - minY) * sc, 6, 0, Math.PI * 2);
+  ctx.arc(px(pts[pIdx]), py(pts[pIdx]), 6, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = '#0E2A4E';
   ctx.lineWidth = 2;
   ctx.stroke();
+  text(ctx, race.track.name, 96, 192, 13, PALETTE.gold, FONT, 'center');
+}
+
+/** Rival portrait medallions for the bottom strip (v3): the top three
+ * rivals of the current race as navy medallions with gold rings, a
+ * helmet in each rival's colours, and her position tagged below. The
+ * next rival ahead wears the heavier ring. */
+function drawMedallions(ctx, race) {
+  const { width: W, height: H } = VIEW;
+  const L = race.road.totalLength;
+  const dist = (r) => (r.lap - 1) * L + r.z;
+  const order = [...race.racers].sort((a, b) => dist(b) - dist(a));
+  const top = order.filter((r) => !r.isPlayer).slice(0, 3);
+  const cy = H - 64;
+  top.forEach((r, i) => {
+    const cx = 688 + i * 60;
+    const isNext = race.nearest?.racer === r;
+    const rad = isNext ? 24 : 21;
+    ctx.fillStyle = PALETTE.navyDeep;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = PALETTE.gold;
+    ctx.lineWidth = isNext ? 4 : 2.5;
+    ctx.stroke();
+    // The helmet: a dome in the car's colour, a dark visor, a chin bar.
+    ctx.fillStyle = r.def.color;
+    ctx.beginPath();
+    ctx.arc(cx, cy + rad * 0.12, rad * 0.58, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(cx - rad * 0.58, cy + rad * 0.12, rad * 1.16, rad * 0.3);
+    ctx.fillStyle = '#12293F';
+    ctx.fillRect(cx - rad * 0.46, cy - rad * 0.18, rad * 0.92, rad * 0.26);
+    text(ctx, `P${order.indexOf(r) + 1}`, cx, cy + rad + 14, 13, PALETTE.gold, FONT, 'center');
+  });
 }
 
 function fmtGate(secs) {
@@ -170,6 +284,9 @@ export function drawHud(ctx, race) {
   } else {
     text(ctx, 'YOU LEAD — THE SEA IS THE ONLY RIVAL LEFT', 52, H - 66, 27, PALETTE.gold);
   }
+  // Portrait medallions of the top rivals (baron races already carry
+  // the baron's own portrait on the left of the strip).
+  if (!race.baron) drawMedallions(ctx, race);
   // Speed, gear, heat — bottom right, his exact furniture.
   text(ctx, `${kmh(player.speed)}`, W - 268, H - 50, 56, PALETTE.cream, FONT, 'right');
   text(ctx, `GEAR ${race.gear}`, W - 252, H - 84, 22, PALETTE.cream);
